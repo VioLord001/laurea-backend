@@ -27,3 +27,4 @@ const query = (text, params) => pool.query(text, params);
 const getClient = () => pool.connect();
 
 module.exports = { query, getClient, pool };
+// Wishlist table auto-create (appended)

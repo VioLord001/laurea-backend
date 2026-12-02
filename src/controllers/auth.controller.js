@@ -80,7 +80,7 @@ const register = async (req, res, next) => {
 
     // Generate verification code
     const code = generateCode();
-    const expires = new Date(Date.now() + 10 * 60 * 1000);
+    const expires = new Date(Date.now() + 30 * 60 * 1000);
 
     await query(
       `INSERT INTO verification_codes (user_id, email, code, type, expires_at)
@@ -135,7 +135,7 @@ const verifyRegistration = async (req, res, next) => {
       `SELECT vc.*, u.id as user_id FROM verification_codes vc
        JOIN users u ON u.email = vc.email
        WHERE vc.email = $1 AND vc.code = $2 AND vc.type = 'register'
-       AND vc.used = false AND vc.expires_at > NOW()
+       AND vc.used = false AND vc.expires_at > NOW() AT TIME ZONE 'UTC'
        ORDER BY vc.created_at DESC LIMIT 1`,
       [email.toLowerCase(), code]
     );
@@ -200,7 +200,7 @@ const login = async (req, res, next) => {
 
     // Send 2FA code
     const code = generateCode();
-    const expires = new Date(Date.now() + 10 * 60 * 1000);
+    const expires = new Date(Date.now() + 30 * 60 * 1000);
 
     await query(
       `INSERT INTO verification_codes (user_id, email, code, type, expires_at)
@@ -251,7 +251,7 @@ const verifyLogin = async (req, res, next) => {
       `SELECT vc.*, u.id as user_id FROM verification_codes vc
        JOIN users u ON u.email = vc.email
        WHERE vc.email = $1 AND vc.code = $2 AND vc.type = 'login'
-       AND vc.used = false AND vc.expires_at > NOW()
+       AND vc.used = false AND vc.expires_at > NOW() AT TIME ZONE 'UTC'
        ORDER BY vc.created_at DESC LIMIT 1`,
       [email.toLowerCase(), code]
     );
@@ -290,7 +290,7 @@ const resendCode = async (req, res, next) => {
     }
     const user = userResult.rows[0];
     const code = generateCode();
-    const expires = new Date(Date.now() + 10 * 60 * 1000);
+    const expires = new Date(Date.now() + 30 * 60 * 1000);
     await query(
       `INSERT INTO verification_codes (user_id, email, code, type, expires_at)
        VALUES ($1, $2, $3, $4, $5)`,
@@ -341,7 +341,7 @@ const forgotPassword = async (req, res, next) => {
     const user = result.rows[0];
     const resetToken = crypto.randomBytes(32).toString('hex');
     const hashedToken = crypto.createHash('sha256').update(resetToken).digest('hex');
-    const expires = new Date(Date.now() + 10 * 60 * 1000);
+    const expires = new Date(Date.now() + 30 * 60 * 1000);
     await query(
       'UPDATE users SET password_reset_token = $1, password_reset_expires = $2 WHERE id = $3',
       [hashedToken, expires, user.id]
