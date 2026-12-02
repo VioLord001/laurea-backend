@@ -46,12 +46,12 @@ const authLimiter = rateLimit({
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 
+app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
 app.use(compression());
 app.use(morgan('combined'));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
-app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
 
 app.get('/health', (req, res) => {
   res.json({
