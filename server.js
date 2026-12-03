@@ -63,8 +63,8 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Stripe diagnostic — shows mode & config status WITHOUT exposing keys
-app.get('/api/stripe-status', (req, res) => {
+// Stripe diagnostic — tests if the key actually works by calling Stripe API
+app.get('/api/stripe-test', async (req, res) => {
   const secretKey = process.env.STRIPE_SECRET_KEY || '';
   const pubKey = process.env.STRIPE_PUBLISHABLE_KEY || '';
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || '';
@@ -75,13 +75,35 @@ app.get('/api/stripe-status', (req, res) => {
     else if (secretKey.startsWith('sk_test_') || secretKey.startsWith('rk_test_')) mode = 'TEST';
     else mode = 'unknown_format';
   }
+  const keyType = secretKey.startsWith('rk_') ? 'RESTRICTED_KEY' : secretKey.startsWith('sk_') ? 'SECRET_KEY' : 'UNKNOWN';
+
+  // Actually test if the key can create a payment intent
+  let paymentIntentTest = { success: false, error: 'Stripe not configured' };
+  if (isConfigured) {
+    try {
+      const stripe = require('stripe')(secretKey);
+      const pi = await stripe.paymentIntents.create({
+        amount: 100, // $1.00
+        currency: 'usd',
+        metadata: { test: 'diagnostic' },
+        automatic_payment_methods: { enabled: true },
+      });
+      // Cancel it immediately so no money is charged
+      await stripe.paymentIntents.cancel(pi.id);
+      paymentIntentTest = { success: true, message: 'Key CAN create payment intents — Stripe is working!' };
+    } catch (err) {
+      paymentIntentTest = { success: false, error: err.message, stripe_code: err.code };
+    }
+  }
+
   res.json({
     stripe_configured: isConfigured,
     mode,
-    secret_key_prefix: secretKey ? secretKey.substring(0, 12) + '...' : 'NOT SET',
-    publishable_key_prefix: pubKey ? pubKey.substring(0, 12) + '...' : 'NOT SET',
+    key_type: keyType,
+    secret_key_prefix: secretKey ? secretKey.substring(0, 14) + '...' : 'NOT SET',
+    publishable_key_prefix: pubKey ? pubKey.substring(0, 14) + '...' : 'NOT SET',
     webhook_secret_set: !!webhookSecret,
-    note: 'Keys are partially shown for diagnosis only. Remove this endpoint after fixing.'
+    payment_intent_test: paymentIntentTest,
   });
 });
 
