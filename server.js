@@ -63,6 +63,28 @@ app.get('/health', (req, res) => {
   });
 });
 
+// Stripe diagnostic — shows mode & config status WITHOUT exposing keys
+app.get('/api/stripe-status', (req, res) => {
+  const secretKey = process.env.STRIPE_SECRET_KEY || '';
+  const pubKey = process.env.STRIPE_PUBLISHABLE_KEY || '';
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || '';
+  const isConfigured = secretKey && secretKey !== 'skip' && !secretKey.includes('your_stripe');
+  let mode = 'not_configured';
+  if (isConfigured) {
+    if (secretKey.startsWith('sk_live_') || secretKey.startsWith('rk_live_')) mode = 'LIVE';
+    else if (secretKey.startsWith('sk_test_') || secretKey.startsWith('rk_test_')) mode = 'TEST';
+    else mode = 'unknown_format';
+  }
+  res.json({
+    stripe_configured: isConfigured,
+    mode,
+    secret_key_prefix: secretKey ? secretKey.substring(0, 12) + '...' : 'NOT SET',
+    publishable_key_prefix: pubKey ? pubKey.substring(0, 12) + '...' : 'NOT SET',
+    webhook_secret_set: !!webhookSecret,
+    note: 'Keys are partially shown for diagnosis only. Remove this endpoint after fixing.'
+  });
+});
+
 app.use('/api/auth', require('./src/routes/auth.routes'));
 app.use('/api/users', require('./src/routes/user.routes'));
 app.use('/api/products', require('./src/routes/product.routes'));
