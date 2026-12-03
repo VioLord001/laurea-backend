@@ -1,6 +1,6 @@
 // ============================================
-// STAGE 3+4: PAYMENT CONTROLLER
-// Stripe payment intents + webhooks
+// PAYMENT CONTROLLER
+// Stripe payment intents + webhooks + saved cards
 // ============================================
 const stripe = process.env.STRIPE_SECRET_KEY &&
   process.env.STRIPE_SECRET_KEY !== 'skip' &&
@@ -10,14 +10,31 @@ const stripe = process.env.STRIPE_SECRET_KEY &&
 
 const { query } = require('../config/database');
 
+// Get or create a Stripe Customer for this user
+const getOrCreateStripeCustomer = async (userId) => {
+  const userRes = await query('SELECT stripe_customer_id, email, first_name, last_name FROM users WHERE id = $1', [userId]);
+  const user = userRes.rows[0];
+  if (!user) throw new Error('User not found');
+  if (user.stripe_customer_id) return user.stripe_customer_id;
+  const customer = await stripe.customers.create({
+    email: user.email,
+    name: `${user.first_name} ${user.last_name}`.trim(),
+    metadata: { userId },
+  });
+  await query('UPDATE users SET stripe_customer_id = $1 WHERE id = $2', [customer.id, userId]);
+  console.log(`[STRIPE] Created Stripe customer ${customer.id} for user ${userId}`);
+  return customer.id;
+};
+
 // POST /api/payments/create-intent
 const createPaymentIntent = async (req, res, next) => {
   try {
     if (!stripe) {
       return res.status(503).json({ success: false, message: 'Payments not configured yet.' });
     }
-    const { orderId } = req.body;
+    const { orderId, savedPaymentMethodId } = req.body;
     console.log(`[STRIPE] Creating payment intent for order: ${orderId}`);
+
     const orderRes = await query(
       'SELECT * FROM orders WHERE id = $1 AND user_id = $2',
       [orderId, req.user.id]
@@ -28,21 +45,37 @@ const createPaymentIntent = async (req, res, next) => {
     }
     const order = orderRes.rows[0];
     console.log(`[STRIPE] Creating intent for $${order.total_amount} ${order.currency || 'usd'}`);
-    const paymentIntent = await stripe.paymentIntents.create({
+
+    const customerId = await getOrCreateStripeCustomer(req.user.id);
+
+    const intentParams = {
       amount: Math.round(parseFloat(order.total_amount) * 100),
       currency: order.currency?.toLowerCase() || 'usd',
+      customer: customerId,
+      setup_future_usage: 'off_session',
       metadata: { orderId: order.id, orderNumber: order.order_number, userId: req.user.id },
-      automatic_payment_methods: { enabled: true }
-    });
+      automatic_payment_methods: { enabled: true },
+    };
+
+    if (savedPaymentMethodId) {
+      intentParams.payment_method = savedPaymentMethodId;
+      delete intentParams.automatic_payment_methods;
+      intentParams.payment_method_types = ['card'];
+      console.log(`[STRIPE] Using saved payment method: ${savedPaymentMethodId}`);
+    }
+
+    const paymentIntent = await stripe.paymentIntents.create(intentParams);
     console.log(`[STRIPE] Payment intent created: ${paymentIntent.id}`);
+
     await query(
       'UPDATE orders SET stripe_payment_intent_id = $1 WHERE id = $2',
       [paymentIntent.id, orderId]
     );
+
     res.json({
       success: true,
       clientSecret: paymentIntent.client_secret,
-      publishableKey: process.env.STRIPE_PUBLISHABLE_KEY
+      publishableKey: process.env.STRIPE_PUBLISHABLE_KEY,
     });
   } catch (err) {
     console.error('[STRIPE] createPaymentIntent error:', err.message);
@@ -74,7 +107,6 @@ const handleWebhook = async (req, res) => {
     console.log(`[WEBHOOK] Signature verified. Event type: ${event.type}, ID: ${event.id}`);
   } catch (err) {
     console.error(`[WEBHOOK] Signature verification FAILED: ${err.message}`);
-    console.error(`[WEBHOOK] STRIPE_WEBHOOK_SECRET set: ${!!process.env.STRIPE_WEBHOOK_SECRET}`);
     return res.status(400).json({ message: `Webhook signature failed: ${err.message}` });
   }
 
@@ -90,11 +122,8 @@ const handleWebhook = async (req, res) => {
            RETURNING id`,
           [pi.latest_charge, pi.id]
         );
-        if (result.rows.length > 0) {
-          console.log(`[WEBHOOK] Order confirmed: ${result.rows[0].id}`);
-        } else {
-          console.log(`[WEBHOOK] WARNING: No order found for payment_intent: ${pi.id}`);
-        }
+        if (result.rows.length > 0) console.log(`[WEBHOOK] Order confirmed: ${result.rows[0].id}`);
+        else console.log(`[WEBHOOK] WARNING: No order found for payment_intent: ${pi.id}`);
         break;
       }
       case 'payment_intent.payment_failed': {

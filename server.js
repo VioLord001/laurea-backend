@@ -135,6 +135,12 @@ app.use((err, req, res, next) => {
   });
 });
 
+// Add stripe_customer_id to users table if not exists
+const { query: dbQuery } = require("./src/config/database");
+dbQuery("ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT")
+  .then(() => console.log("✅ stripe_customer_id column ready"))
+  .catch(err => console.error("stripe_customer_id column error:", err.message));
+
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log('Laurea Fashion House API running on port ' + PORT);
